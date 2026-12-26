@@ -342,7 +342,8 @@ class ProoflineClient(Operations):
     Name resolution, connection, TLS and socket operations stop at the configured
     HTTP timeout and at a wait deadline. proxy is an http:// or https:// proxy URL
     for an HTTPS origin; variables such as HTTPS_PROXY are never read. ssl_context
-    replaces the default certificate verification and must check host names.
+    replaces the default certificate verification of the origin and must check host
+    names; an https:// proxy is always verified with the default.
     """
 
     @_transport.warn_ignored_base_url
@@ -358,7 +359,7 @@ class ProoflineClient(Operations):
         self._api = _configuration(token, base_url, timeout)
         self._base_url = _transport.base_url(base_url)
         context = _transport.tls_context(ssl_context)
-        proxy_config = _transport.proxy_config(proxy, self._base_url, context)
+        proxy_config = _transport.proxy_config(proxy, self._base_url)
         self._http = httpx2.Client(
             base_url=self._base_url,
             auth=_transport.BearerAuth(self._api.token),
@@ -940,7 +941,7 @@ class AsyncProoflineClient(AsyncOperations):
         self._api = _configuration(token, base_url, timeout)
         self._base_url = _transport.base_url(base_url)
         context = _transport.tls_context(ssl_context)
-        proxy_config = _transport.proxy_config(proxy, self._base_url, context)
+        proxy_config = _transport.proxy_config(proxy, self._base_url)
         self._http = httpx2.AsyncClient(
             base_url=self._base_url,
             auth=_transport.BearerAuth(self._api.token),

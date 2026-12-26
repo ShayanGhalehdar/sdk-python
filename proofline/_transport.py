@@ -349,11 +349,12 @@ def tls_context(value: ssl.SSLContext | None) -> ssl.SSLContext:
     return value
 
 
-def proxy_config(value: str | None, origin: str, context: ssl.SSLContext) -> httpx2.Proxy | None:
+def proxy_config(value: str | None, origin: str) -> httpx2.Proxy | None:
     """An explicit http or https proxy that reaches an HTTPS origin through CONNECT.
 
     Credentials in the URL go only to the proxy, as Proxy-Authorization, and no
-    error repeats the URL. An https proxy is verified with the same context.
+    error repeats the URL. An https proxy is verified with the default trust: the
+    caller's ssl_context may hold a client certificate meant only for the origin.
     """
     if value is None:
         return None
@@ -379,7 +380,7 @@ def proxy_config(value: str | None, origin: str, context: ssl.SSLContext) -> htt
     if urlsplit(origin).scheme != "https":
         # Forwarding plain HTTP would hand the bearer token to the proxy.
         raise ValueError("A proxy requires an HTTPS base_url.")
-    return httpx2.Proxy(url, ssl_context=context if url.scheme == "https" else None)
+    return httpx2.Proxy(url)
 
 
 def invalid_response() -> ProoflineError:

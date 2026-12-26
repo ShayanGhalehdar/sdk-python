@@ -142,13 +142,14 @@ class TunnelProxy(AbstractContextManager["TunnelProxy"]):
 
     A status other than 200 refuses every request with that status, and
     answer=False reads the request and never replies. With tls, clients reach the
-    proxy itself over TLS.
+    proxy itself over TLS, and it records the certificate each one presents.
     """
 
     def __init__(
         self, status: int = 200, *, answer: bool = True, tls: ssl.SSLContext | None = None
     ) -> None:
         self.requests: list[ProxyRequest] = []
+        self.client_certificates: list[bytes | None] = []
         self._status = status
         self._answer = answer
         self._tls = tls
@@ -192,7 +193,9 @@ class TunnelProxy(AbstractContextManager["TunnelProxy"]):
         upstream: socket.socket | None = None
         try:
             if self._tls is not None:
-                client = self._tls.wrap_socket(peer, server_side=True)
+                wrapped = self._tls.wrap_socket(peer, server_side=True)
+                self.client_certificates.append(wrapped.getpeercert(binary_form=True))
+                client = wrapped
             self._track(client)
             head = b""
             while b"\r\n\r\n" not in head:

@@ -59,7 +59,7 @@ with ProoflineClient(proxy=os.environ["HTTPS_PROXY"], ssl_context=context) as cl
 
 `proxy` accepts an `http://` or `https://` URL with a host and an optional port, and requires an HTTPS `base_url`. Requests go through a CONNECT tunnel, so the token stays inside TLS to Proofline unless the proxy intercepts TLS. Credentials in the proxy URL are sent only to the proxy. The clients never read `HTTPS_PROXY` or other proxy variables, so pass the value explicitly.
 
-Without `ssl_context`, both clients verify against the operating system's trust store, or against `SSL_CERT_FILE` or `SSL_CERT_DIR` when one is set. A context that turns off certificate or host name checks raises `ValueError`.
+Without `ssl_context`, both clients verify against the operating system's trust store, or against `SSL_CERT_FILE` or `SSL_CERT_DIR` when one is set. A context that turns off certificate or host name checks raises `ValueError`. `ssl_context` applies only to Proofline: an `https://` proxy is always verified with that default trust, and never receives a client certificate from the context.
 
 ## Resolve a repository
 

@@ -119,22 +119,48 @@ async def test_both_clients_tunnel_to_a_private_ca_origin_through_an_explicit_pr
 
 
 @MODES
-async def test_an_https_proxy_is_verified_with_the_same_context(mode: str) -> None:
+async def test_an_https_proxy_is_verified_with_the_default_trust(
+    mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
     with (
         Server(repositories, tls=server_tls()) as server,
         TunnelProxy(tls=server_tls()) as proxy,
     ):
         assert proxy.url.startswith("https://")
         async with session(mode, server.url, proxy=proxy.url, ssl_context=private_ca()) as client:
-            result = await call(client, "list_repositories", ORG)
-            assert [item.full_name for item in result.repositories] == ["repo/name"]
-        assert [item.method for item in proxy.requests] == ["CONNECT"]
-        async with session(mode, server.url, proxy=proxy.url) as client:
             with pytest.raises(ProoflineError) as raised:
                 await call(client, "list_repositories", ORG)
             assert raised.value.type == "urn:proofline:sdk:transport-unavailable"
-        assert len(proxy.requests) == 1
+        assert proxy.requests == []
+        monkeypatch.setenv("SSL_CERT_FILE", str(TLS / "ca.pem"))
+        async with session(mode, server.url, proxy=proxy.url, ssl_context=private_ca()) as client:
+            result = await call(client, "list_repositories", ORG)
+            assert [item.full_name for item in result.repositories] == ["repo/name"]
+        assert [item.method for item in proxy.requests] == ["CONNECT"]
         assert len(server.requests) == 1
+
+
+@MODES
+async def test_an_https_proxy_never_receives_the_client_certificate_for_the_origin(
+    mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SSL_CERT_FILE", str(TLS / "ca.pem"))
+    asks_for_certificate = server_tls()
+    asks_for_certificate.verify_mode = ssl.CERT_OPTIONAL
+    asks_for_certificate.load_verify_locations(TLS / "ca.pem")
+    context = private_ca()
+    context.load_cert_chain(TLS / "server.pem", TLS / "server.key")
+    with (
+        Server(repositories, tls=server_tls()) as server,
+        TunnelProxy(tls=asks_for_certificate) as proxy,
+    ):
+        async with session(mode, server.url, proxy=proxy.url, ssl_context=context) as client:
+            # The proxy refuses this certificate, which is not for client use, if it is sent.
+            result = await call(client, "list_repositories", ORG)
+            assert [item.full_name for item in result.repositories] == ["repo/name"]
+        assert proxy.client_certificates == [None]
 
 
 @MODES
