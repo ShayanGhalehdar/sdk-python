@@ -166,6 +166,9 @@ def mapped_errors() -> Iterator[None]:
         raise httpx2.ReadTimeout("The request deadline expired.") from None
     except (httpcore2.NetworkError, httpcore2.ProtocolError):
         raise httpx2.TransportError("The HTTP transport failed.") from None
+    except httpcore2.ProxyError:
+        # A refused CONNECT, such as a 407, is a transport failure like the ones above.
+        raise httpx2.ProxyError("The proxy refused the tunnel.") from None
 
 
 class ResponseStream(httpx2.SyncByteStream):
@@ -182,9 +185,39 @@ class ResponseStream(httpx2.SyncByteStream):
 
 
 class Transport(httpx2.BaseTransport):
-    def __init__(self) -> None:
-        self._pool = httpcore2.ConnectionPool(
-            ssl_context=httpcore2.default_ssl_context(),
+    """A pool, or an HTTP proxy pool, whose sockets and TLS stop at the request deadline.
+
+    Through a proxy, HTTPS origins use a CONNECT tunnel. The proxy lookup, the
+    CONNECT exchange and the TLS handshake inside the tunnel use the same
+    deadline-bounded backend as direct connections.
+    """
+
+    def __init__(
+        self, *, proxy: httpx2.Proxy | None = None, ssl_context: ssl.SSLContext | None = None
+    ) -> None:
+        context = httpcore2.default_ssl_context() if ssl_context is None else ssl_context
+        self._pool: httpcore2.ConnectionPool
+        if proxy is None:
+            self._pool = httpcore2.ConnectionPool(
+                ssl_context=context,
+                network_backend=NetworkBackend(),
+                max_connections=100,
+                max_keepalive_connections=20,
+                keepalive_expiry=5,
+            )
+            return
+        # The same construction as httpx2.HTTPTransport for an http or https proxy.
+        self._pool = httpcore2.HTTPProxy(
+            proxy_url=httpcore2.URL(
+                scheme=proxy.url.raw_scheme,
+                host=proxy.url.raw_host,
+                port=proxy.url.port,
+                target=proxy.url.raw_path,
+            ),
+            proxy_auth=proxy.raw_auth,
+            proxy_headers=proxy.headers.raw,
+            ssl_context=context,
+            proxy_ssl_context=proxy.ssl_context,
             network_backend=NetworkBackend(),
             max_connections=100,
             max_keepalive_connections=20,

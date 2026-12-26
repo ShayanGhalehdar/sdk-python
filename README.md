@@ -43,6 +43,24 @@ asyncio.run(main())
 
 The [SDK guide](https://proofline.sh/docs/sdks/) and [API reference](https://proofline.sh/docs/api/) cover every operation.
 
+## Proxies and private certificate authorities
+
+Pass `proxy` when the network reaches Proofline only through an HTTP proxy, and `ssl_context` when that proxy intercepts TLS with a company certificate authority that the machine does not trust yet:
+
+```python
+import os
+import ssl
+from proofline import ProoflineClient
+
+context = ssl.create_default_context(cafile="/etc/ssl/certs/company-root.pem")
+with ProoflineClient(proxy=os.environ["HTTPS_PROXY"], ssl_context=context) as client:
+    ...
+```
+
+`proxy` accepts an `http://` or `https://` URL with a host and an optional port, and requires an HTTPS `base_url`. Requests go through a CONNECT tunnel, so the token stays inside TLS to Proofline unless the proxy intercepts TLS. Credentials in the proxy URL are sent only to the proxy. The clients never read `HTTPS_PROXY` or other proxy variables, so pass the value explicitly.
+
+Without `ssl_context`, both clients verify against the operating system's trust store, or against `SSL_CERT_FILE` or `SSL_CERT_DIR` when one is set. A context that turns off certificate or host name checks raises `ValueError`.
+
 ## Resolve a repository
 
 Use the registered host and full repository path, including any subgroups. The token needs `reviews:read` and access to the repository.

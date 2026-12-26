@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
+import ssl
 import warnings
 from collections.abc import AsyncIterator, Callable, Generator, Iterator
 from contextlib import contextmanager
@@ -19,6 +20,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import anyio
+import httpcore2
 import httpx2
 from anyio import sleep as async_sleep
 from pydantic import (
@@ -334,6 +336,50 @@ def validate_path_segment(field: str, value: object) -> None:
 def validate_path_number(field: str, value: object, maximum: int = (1 << 63) - 1) -> None:
     if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= maximum:
         raise ValueError(f"{field} must be an integer between 1 and {maximum}.")
+
+
+def tls_context(value: ssl.SSLContext | None) -> ssl.SSLContext:
+    """The caller's context, or the default both clients share: the system's trust store."""
+    if value is None:
+        return httpcore2.default_ssl_context()
+    if not isinstance(value, ssl.SSLContext):
+        raise TypeError("ssl_context must be an ssl.SSLContext.")
+    if value.verify_mode != ssl.CERT_REQUIRED or not value.check_hostname:
+        raise ValueError("ssl_context must verify certificates and host names.")
+    return value
+
+
+def proxy_config(value: str | None, origin: str, context: ssl.SSLContext) -> httpx2.Proxy | None:
+    """An explicit http or https proxy that reaches an HTTPS origin through CONNECT.
+
+    Credentials in the URL go only to the proxy, as Proxy-Authorization, and no
+    error repeats the URL. An https proxy is verified with the same context.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError("proxy must be a URL string.")
+    try:
+        parts = urlsplit(value)
+        if (
+            parts.scheme not in ("http", "https")
+            or not parts.hostname
+            or "?" in value
+            or "#" in value
+            or parts.path not in ("", "/")
+            or any(ord(character) <= 32 or character == "\x7f" for character in value)
+        ):
+            raise ValueError
+        parts.port
+        url = httpx2.URL(value)
+    except (ValueError, httpx2.InvalidURL):
+        raise ValueError(
+            "Use an http:// or https:// proxy URL with a host and an optional port."
+        ) from None
+    if urlsplit(origin).scheme != "https":
+        # Forwarding plain HTTP would hand the bearer token to the proxy.
+        raise ValueError("A proxy requires an HTTPS base_url.")
+    return httpx2.Proxy(url, ssl_context=context if url.scheme == "https" else None)
 
 
 def invalid_response() -> ProoflineError:
@@ -708,10 +754,16 @@ class AsyncDeadlineStream(httpx2.AsyncByteStream):
 
 
 class RetryTransport(httpx2.BaseTransport):
-    def __init__(self, token: SecretStr, timeout: float) -> None:
+    def __init__(
+        self,
+        token: SecretStr,
+        timeout: float,
+        proxy: httpx2.Proxy | None = None,
+        ssl_context: ssl.SSLContext | None = None,
+    ) -> None:
         self._token = token
         self._timeout = timeout
-        self._inner = SyncHTTPTransport()
+        self._inner = SyncHTTPTransport(proxy=proxy, ssl_context=ssl_context)
 
     def handle_request(self, request: httpx2.Request) -> httpx2.Response:
         for attempt in range(4):
@@ -761,10 +813,16 @@ class RetryTransport(httpx2.BaseTransport):
 
 
 class AsyncRetryTransport(httpx2.AsyncBaseTransport):
-    def __init__(self, token: SecretStr, timeout: float) -> None:
+    def __init__(
+        self,
+        token: SecretStr,
+        timeout: float,
+        proxy: httpx2.Proxy | None = None,
+        ssl_context: ssl.SSLContext | None = None,
+    ) -> None:
         self._token = token
         self._timeout = timeout
-        self._inner = httpx2.AsyncHTTPTransport()
+        self._inner = httpx2.AsyncHTTPTransport(verify=tls_context(ssl_context), proxy=proxy)
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         for attempt in range(4):
